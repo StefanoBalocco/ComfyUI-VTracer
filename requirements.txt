@@ -2,7 +2,7 @@
 numpy>=1.24
 Pillow>=9.0
 # Traces the image and the outlines of added paths.
-vtracer>=0.6
+vtracer>=1.1
 # Reads the traced paths for refine.
 cairosvg>=2.7
 # Finds the regions for added paths (ComfyUI already requires it).

@@ -26,20 +26,22 @@ Load Image ─> Image to SVG (VTracer) ─> Save SVG
 
 The advanced inputs set VTracer's tracing, starting at VTracer's defaults:
 
-- `colormode` (`color`): `color` traces the colors; `binary` traces a black-and-white version of the image.
-- `mode` (`spline`): `spline` fits curves, `polygon` fits straight edges, and `none` follows the pixel outlines.
+- `clustering` (`color-cluster`): `color-cluster` traces the colors, `bw` traces a black-and-white version of the image, and `watershed` splits the image into regions.
+- `mode` (`spline`): `spline` fits curves, `polygon` fits straight edges, `none` follows the pixel outlines, and `lineart` traces black strokes with binary clustering.
 - `filter_speckle` (4): discards patches smaller than this many pixels.
 - `color_precision` (6, range 1-8): the number of significant bits in each RGB channel.
 - `layer_difference` (16): sets the color difference between gradient layers.
 - `corner_threshold` (60): sets the minimum angle of a corner, in degrees.
 - `length_threshold` (4, range 3.5-10): subdivides curves until every segment is shorter than this length.
 - `splice_threshold` (45): sets the minimum angle displacement that splices a spline, in degrees.
+- `path_precision` (2, range 0-8): sets the number of decimals of the path coordinates.
+- `binary_threshold` (128): sets the cutoff for binary tracing, where darker pixels become foreground. Enabled when `clustering` is `bw` or `mode` is `lineart`.
 
-With refine off, the node returns VTracer's SVG with coordinates rounded to three decimals. The progress bar advances with each traced image and each refine step.
+With refine off, the node returns VTracer's SVG with coordinates rounded to `path_precision` decimals. The progress bar advances with each traced image and each refine step.
 
 ## Refine
 
-Refine fits the SVG to the input image, as LIVE (Ma et al., CVPR 2022) does. CairoSVG reads VTracer's paths as cubic Bézier curves. A differentiable rasterizer renders them at 512 px on the longest side: Triton kernels on a CUDA GPU, PyTorch on the CPU and other devices, with the same coverage and gradients. Adam moves the control points and adjusts the fill colors to minimize the squared error against the input image composited on white. Straight segments, which the `polygon` and `none` modes produce, stay straight: only their endpoints move, and they are written back as straight segments.
+Refine fits the SVG to the input image, as LIVE (Ma et al., CVPR 2022) does. CairoSVG reads VTracer's paths as cubic Bézier curves. A differentiable rasterizer renders them at 512 px on the longest side: Triton kernels on a CUDA GPU, PyTorch on the CPU and other devices, with the same coverage and gradients. Adam moves the control points and adjusts the fill colors to minimize the squared error against the input image composited on white. Straight segments, which the `polygon` and `none` modes produce, stay straight: only their endpoints move, and they are written back as straight segments. Refine fits filled paths; `lineart` output holds strokes and is returned as traced, with refine skipped.
 
 `refine_steps` sets the steps of each round. The first round fits VTracer's paths. With `refine_paths`, each added path starts a further round. As in LIVE, each path goes on top and starts from the largest connected region of one quantized image color that the SVG still renders incorrectly, traced with VTracer. Refine adds paths while such a region of at least 16 pixels exists, up to 16 paths.
 

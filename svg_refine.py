@@ -475,7 +475,8 @@ def _add_path(scene, target, image):
         return False
     buffer = BytesIO()
     Image.fromarray(np.where(region, 0, 255).astype(np.uint8)).save(buffer, "PNG")
-    traced = capture_svg(vtracer.convert_raw_image_to_svg(buffer.getvalue(), img_format="png", colormode="binary", path_precision=3), scene.width, scene.height)
+    config = vtracer.Config(clustering="bw", path_precision=3, optimize=2)
+    traced = capture_svg(vtracer.convert_bytes(buffer.getvalue(), config=config, format="png"), scene.width, scene.height)
     subpaths = [subpath for shape in traced.shapes for subpath in shape.subpaths]
     if not subpaths:
         return False

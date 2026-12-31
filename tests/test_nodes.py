@@ -77,7 +77,7 @@ def two_color_image(size=32):
     return image
 
 
-OPTIONS = dict(colormode="binary", mode="polygon", filter_speckle=2, color_precision=5, layer_difference=20, corner_threshold=50, length_threshold=5.0, splice_threshold=40)
+OPTIONS = dict(clustering="bw", mode="polygon", filter_speckle=2, color_precision=5, layer_difference=20, corner_threshold=50, length_threshold=5.0, splice_threshold=40, path_precision=4, binary_threshold=100)
 
 
 class VTracerImageToSVGTests(unittest.TestCase):
@@ -92,29 +92,34 @@ class VTracerImageToSVGTests(unittest.TestCase):
         cls.addClassCleanup(sys.modules.pop, "vtracer_node.nodes")
 
     def run_node(self, image, refine_steps=0, refine_paths=True, **options):
-        options = {**dict(colormode="color", mode="spline", filter_speckle=4, color_precision=6, layer_difference=16, corner_threshold=60, length_threshold=4.0, splice_threshold=45), **options}
+        options = {**dict(clustering="color-cluster", mode="spline", filter_speckle=4, color_precision=6, layer_difference=16, corner_threshold=60, length_threshold=4.0, splice_threshold=45, path_precision=2, binary_threshold=128), **options}
         return self.node.execute(image, refine_steps, refine_paths, **options).args[0].data
 
     def test_schema(self):
         schema = self.node.define_schema()
         self.assertEqual(schema.kwargs["node_id"], "VTracerImageToSVG")
         inputs = schema.kwargs["inputs"]
-        self.assertEqual([item.args[0] for item in inputs], ["image", "refine_steps", "refine_paths", "colormode", "mode", "filter_speckle", "color_precision", "layer_difference", "corner_threshold", "length_threshold", "splice_threshold"])
+        self.assertEqual([item.args[0] for item in inputs], ["image", "refine_steps", "refine_paths", "clustering", "mode", "filter_speckle", "color_precision", "layer_difference", "corner_threshold", "length_threshold", "splice_threshold", "path_precision", "binary_threshold"])
         self.assertEqual(inputs[1].kwargs["default"], 100)
         self.assertIs(inputs[2].kwargs["default"], True)
         self.assertFalse(any(item.kwargs.get("advanced") for item in inputs[:3]))
         self.assertTrue(all(item.kwargs["advanced"] for item in inputs[3:]))
+        self.assertEqual(inputs[3].kwargs["options"], ["color-cluster", "bw", "watershed"])
+        self.assertEqual(inputs[3].kwargs["default"], "color-cluster")
+        self.assertEqual(inputs[4].kwargs["options"], ["spline", "polygon", "none", "lineart"])
+        self.assertEqual(inputs[11].kwargs["default"], 2)
+        self.assertEqual(inputs[12].kwargs["default"], 128)
 
     def test_batch_without_refine(self):
         image = torch.stack([two_color_image(), two_color_image().flip(1)])
         calls = []
-        real = vtracer.convert_raw_image_to_svg
+        real = vtracer.convert_bytes
 
-        def record(*args, **kwargs):
-            calls.append(kwargs)
-            return real(*args, **kwargs)
+        def record(data, config=None, format=None):
+            calls.append(config)
+            return real(data, config=config, format=format)
 
-        with mock.patch.object(self.module, "refine_svg") as refine, mock.patch.object(vtracer, "convert_raw_image_to_svg", record):
+        with mock.patch.object(self.module, "refine_svg") as refine, mock.patch.object(vtracer, "convert_bytes", record):
             documents = self.run_node(image, **OPTIONS)
         refine.assert_not_called()
         self.assertEqual(len(documents), 2)
@@ -123,8 +128,36 @@ class VTracerImageToSVGTests(unittest.TestCase):
             self.assertTrue(ElementTree.fromstring(markup).tag.endswith("svg"))
             self.assertIn("<path", markup)
         self.assertEqual(len(calls), 2)
-        for kwargs in calls:
-            self.assertEqual({key: kwargs[key] for key in OPTIONS}, OPTIONS)
+        for config in calls:
+            self.assertEqual(config.optimize, 2)
+            for key in ("clustering", "mode", "filter_speckle", "color_precision", "layer_difference", "corner_threshold", "length_threshold", "splice_threshold", "path_precision", "binary_threshold"):
+                self.assertEqual(getattr(config, key), OPTIONS[key])
+
+    def trace_config(self, **options):
+        seen = []
+        real = vtracer.convert_bytes
+
+        def record(data, config=None, format=None):
+            seen.append(config)
+            return real(data, config=config, format=format)
+
+        with mock.patch.object(vtracer, "convert_bytes", record):
+            self.run_node(two_color_image()[None], **options)
+        return seen[0]
+
+    def test_clustering_mapping(self):
+        cases = (("color-cluster", "spline", "color-cluster"), ("bw", "polygon", "bw"), ("watershed", "spline", "watershed"), ("color-cluster", "lineart", "bw"), ("watershed", "lineart", "bw"))
+        for clustering, mode, expected in cases:
+            with self.subTest(clustering=clustering, mode=mode):
+                self.assertEqual(self.trace_config(clustering=clustering, mode=mode).clustering, expected)
+
+    def test_lineart_skips_refine(self):
+        ProgressBar.instances.clear()
+        with mock.patch.object(self.module, "refine_svg") as refine, self.assertLogs(level="INFO"):
+            documents = self.run_node(two_color_image()[None], refine_steps=5, mode="lineart")
+        refine.assert_not_called()
+        self.assertIn(b"stroke", documents[0].getvalue())
+        self.assertEqual(ProgressBar.instances[0].total, 1)
 
     def test_refine_and_progress(self):
         image = torch.stack([two_color_image(), two_color_image()])

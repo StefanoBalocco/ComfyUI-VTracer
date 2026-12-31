@@ -70,7 +70,7 @@ class SVGSceneTests(unittest.TestCase):
         pixels[16:48, 20:44] = (240, 220, 40)
         buffer = io.BytesIO()
         Image.fromarray(pixels).save(buffer, "PNG")
-        markup = vtracer.convert_raw_image_to_svg(buffer.getvalue(), img_format="png", path_precision=3)
+        markup = vtracer.convert_bytes(buffer.getvalue(), config=vtracer.Config(path_precision=3), format="png")
         scene = capture_svg(markup, 64, 64)
         self.assertGreaterEqual(len(scene.shapes), 3)
         self.assertRoundTrip(markup)
